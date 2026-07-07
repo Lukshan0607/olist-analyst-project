@@ -1,0 +1,139 @@
+---
+title: "Olist Statistical Analysis"
+author: "Geethmi"
+date: "2026-07-01"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+library(tidyverse)
+library(lubridate)
+
+```{r load-data}
+df <- read_csv("../03_python/clean_master.csv")
+glimpse(df)
+
+```{r prep-columns}
+df <- df %>%
+  mutate(
+    is_late = as.logical(is_late),
+    delivery_bucket = factor(
+      delivery_bucket,
+      levels = c("0-3 days", "4-7 days", "8-14 days", "15-30 days", "30+ days", "not delivered")
+    )
+  )
+
+table(df$is_late, useNA = "ifany")
+
+```{r ttest-delivery}
+delivery_scores <- df %>%
+  filter(!is.na(review_score), !is.na(is_late))
+
+t_result <- t.test(review_score ~ is_late, data = delivery_scores)
+t_result
+
+
+
+```{r ttest-summary, results='asis'}
+mean_on_time <- delivery_scores %>% filter(is_late == FALSE) %>% pull(review_score) %>% mean()
+mean_late    <- delivery_scores %>% filter(is_late == TRUE)  %>% pull(review_score) %>% mean()
+
+cat(sprintf(
+  "**Result:** Average review score for on-time orders is %.2f vs. %.2f for late orders (p-value = %.4g). ",
+  mean_on_time, mean_late, t_result$p.value
+))
+cat(if (t_result$p.value < 0.05) "This difference is statistically significant at the 5% level." else "This difference is not statistically significant at the 5% level.")
+
+
+
+```{r anova-payment}
+payment_df <- df %>%
+  filter(!is.na(payment_type), !is.na(payment_value)) %>%
+  distinct(order_id, .keep_all = TRUE)  # one row per order, not per item
+
+anova_result <- aov(payment_value ~ payment_type, data = payment_df)
+summary(anova_result)
+
+
+```{r anova-means}
+payment_df %>%  
+  group_by(payment_type) %>%  
+  summarise(    
+    n = n(),    
+    avg_order_value = round(mean(payment_value), 2),    
+    .groups = "drop"  
+  ) %>%  
+  arrange(desc(avg_order_value))
+
+
+
+TukeyHSD(anova_result)
+
+
+cor_result <- cor.test(df$price, df$freight_value, method = "pearson")
+cor_result
+
+
+cat(sprintf(  
+  "**Result:** Pearson correlation between price and freight value is r = %.3f (p-value = %.4g).",  
+  cor_result$estimate, cor_result$p.value
+))
+
+
+
+plot_data <- df %>%  
+  filter(delivery_bucket != "not delivered", !is.na(review_score))
+ggplot(plot_data, aes(x = delivery_bucket, y = review_score, fill = delivery_bucket)) +  
+  geom_boxplot(show.legend = FALSE) +  
+  labs(    
+    title = "Review Score by Delivery Speed",    
+    subtitle = sprintf("On-time vs. late t-test p-value = %.4g", t_result$p.value),    
+    x = "Delivery Speed Bucket",    
+    y = "Review Score"  ) +  
+  theme_minimal(base_size = 13)
+
+
+top5_categories <- df %>%  
+  group_by(product_category_name_english) %>%  
+  summarise(total_revenue = sum(price, na.rm = TRUE), .groups = "drop") %>%  
+  arrange(desc(total_revenue)) %>%  
+  slice_head(n = 5) %>%  
+  pull(product_category_name_english)
+monthly_by_category <- df %>%  
+  filter(product_category_name_english %in% top5_categories) %>%  
+  mutate(order_month = ym(order_month)) %>%  
+  group_by(order_month, product_category_name_english) %>%  
+  summarise(revenue = sum(price, na.rm = TRUE), .groups = "drop")
+ggplot(monthly_by_category, aes(x = order_month, y = revenue)) +  
+  geom_line(color = "#2C6E91", linewidth = 1) +  
+  geom_point(color = "#2C6E91") +  
+  facet_wrap(~ product_category_name_english, scales = "free_y") +  
+  labs(    
+    title = "Monthly Revenue — Top 5 Categories",    
+    x = "Month",    
+    y = "Revenue (R$)"  ) +  
+  theme_minimal(base_size = 12) +  
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
+
+ggplot(df, aes(x = price, y = freight_value)) +  
+  geom_point(alpha = 0.15, color = "#2C6E91") +  
+  geom_smooth(method = "lm", color = "#D9534F", se = FALSE) +  
+  labs(    
+    title = "Product Price vs. Freight Value",    
+    subtitle = sprintf("Pearson r = %.3f, p-value = %.4g", cor_result$estimate, cor_result$p.value),    
+    x = "Price (R$)",    
+    y = "Freight Value (R$)"  ) +  
+  theme_minimal(base_size = 13)
+
+payment_df %>%  
+  group_by(payment_type) %>%  
+  summarise(avg_order_value = mean(payment_value), .groups = "drop") %>%  
+  ggplot(aes(x = reorder(payment_type, -avg_order_value), y = avg_order_value, fill = payment_type)) +  
+  geom_col(show.legend = FALSE) +  
+  labs(    
+    title = "Average Order Value by Payment Type",    
+    subtitle = sprintf("ANOVA p-value = %.4g", summary(anova_result)[[1]][["Pr(>F)"]][1]),    
+    x = "Payment Type",    
+    y = "Average Order Value (R$)"  ) +  
+  theme_minimal(base_size = 13)

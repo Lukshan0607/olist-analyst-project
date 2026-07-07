@@ -1,0 +1,6 @@
+
+Model: Random Forest Classifier
+Accuracy: 0.737
+Precision: 0.458
+Recall: 0.502
+Top feature: is_late

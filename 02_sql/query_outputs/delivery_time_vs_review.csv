@@ -1,0 +1,6 @@
+"delivery_bucket","num_orders","avg_review_score"
+"0-3 days",8552,4.46
+"4-7 days",24936,4.39
+"8-14 days",36099,4.29
+"15-30 days",22025,3.92
+"30+ days",3995,2.17
